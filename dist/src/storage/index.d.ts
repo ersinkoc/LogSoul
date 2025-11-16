@@ -13,6 +13,7 @@ export declare class Storage {
     getLogsByTimeRange(domainId: number, startTime: Date, endTime: Date): Promise<LogEntry[]>;
     private timeRangeToMinutes;
     getDomainStats(domainId: number, timeRange?: string): Promise<DomainStats | null>;
+    getAllDomainsStats(timeRange?: string): Promise<Map<number, DomainStats>>;
     addAlert(domainId: number, type: string, message: string, severity: 'low' | 'medium' | 'high' | 'critical'): Promise<number>;
     getAlerts(domainId?: number, limit?: number): Promise<Alert[]>;
     updateDomainLastSeen(domainId: number): Promise<void>;

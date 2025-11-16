@@ -270,17 +270,36 @@ export class AlertManager extends EventEmitter {
     }
   }
 
+  // FIX BUG-007: Return time window format compatible with getDomainStats
+  // getDomainStats expects: '1h', '24h', '7d', '30d'
   private parseTimeWindow(timeWindow: string): string {
     const match = timeWindow.match(/^(\d+)([mhd])$/);
-    if (!match) return '5m';
-    
+    if (!match) return '1h';
+
     const [, amount, unit] = match;
     const numAmount = parseInt(amount);
+
+    // Convert to format expected by getDomainStats
     switch (unit) {
-      case 'm': return `${numAmount}m`;
-      case 'h': return `${numAmount * 60}m`;
-      case 'd': return `${numAmount * 24 * 60}m`;
-      default: return '5m';
+      case 'm':
+        if (numAmount < 60) return '1h'; // Default to 1h for short windows
+        if (numAmount >= 60 && numAmount < 1440) return `${Math.floor(numAmount / 60)}h`;
+        if (numAmount >= 1440) return `${Math.floor(numAmount / 1440)}d`;
+        return '1h';
+
+      case 'h':
+        if (numAmount === 1) return '1h';
+        if (numAmount === 24) return '24h';
+        if (numAmount < 24) return `${numAmount}h`;
+        return `${Math.floor(numAmount / 24)}d`;
+
+      case 'd':
+        if (numAmount === 7) return '7d';
+        if (numAmount === 30) return '30d';
+        return `${numAmount}d`;
+
+      default:
+        return '1h';
     }
   }
 

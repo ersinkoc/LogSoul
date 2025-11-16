@@ -214,16 +214,19 @@ class Storage {
                     ]);
                 }
                 this.db.run('COMMIT', (err) => {
+                    // FIX BUG-005: Finalize statement after COMMIT/ROLLBACK, not before
                     if (err) {
-                        this.db.run('ROLLBACK');
-                        reject(err);
+                        this.db.run('ROLLBACK', (rollbackErr) => {
+                            stmt.finalize();
+                            reject(err); // Reject with original error
+                        });
                     }
                     else {
+                        stmt.finalize();
                         resolve();
                     }
                 });
             });
-            stmt.finalize();
         });
     }
     async getLogs(domainId, limit = 1000, offset = 0) {
@@ -297,7 +300,7 @@ class Storage {
         const timeOffset = timeRangeMap[timeRange] || '-1 hour';
         return new Promise((resolve, reject) => {
             this.db.get(`
-        SELECT 
+        SELECT
           d.name as domain,
           COUNT(*) as total_requests,
           COUNT(CASE WHEN l.status >= 400 THEN 1 END) as error_count,
@@ -307,7 +310,7 @@ class Storage {
           d.health_score
         FROM logs l
         JOIN domains d ON l.domain_id = d.id
-        WHERE l.domain_id = ? 
+        WHERE l.domain_id = ?
         AND l.timestamp >= datetime('now', ?)
       `, [domainId, timeOffset], (err, row) => {
                 if (err) {
@@ -327,6 +330,53 @@ class Storage {
                 }
                 else {
                     resolve(null);
+                }
+            });
+        });
+    }
+    async getAllDomainsStats(timeRange = '1h') {
+        const timeRangeMap = {
+            '1h': '-1 hour',
+            '24h': '-24 hours',
+            '7d': '-7 days',
+            '30d': '-30 days'
+        };
+        const timeOffset = timeRangeMap[timeRange] || '-1 hour';
+        const timeRangeMinutes = this.timeRangeToMinutes(timeRange);
+        return new Promise((resolve, reject) => {
+            this.db.all(`
+        SELECT
+          d.id as domain_id,
+          d.name as domain,
+          COUNT(*) as total_requests,
+          COUNT(CASE WHEN l.status >= 400 THEN 1 END) as error_count,
+          AVG(l.response_time) as avg_response_time,
+          SUM(l.size) as total_bandwidth,
+          COUNT(DISTINCT l.ip) as unique_ips,
+          d.health_score
+        FROM domains d
+        LEFT JOIN logs l ON l.domain_id = d.id
+          AND l.timestamp >= datetime('now', ?)
+        GROUP BY d.id, d.name, d.health_score
+      `, [timeOffset], (err, rows) => {
+                if (err) {
+                    reject(err);
+                }
+                else {
+                    const statsMap = new Map();
+                    rows.forEach(row => {
+                        const stats = {
+                            domain: row.domain,
+                            requests_per_minute: (row.total_requests || 0) / timeRangeMinutes,
+                            error_rate: row.total_requests > 0 ? (row.error_count / row.total_requests) * 100 : 0,
+                            avg_response_time: row.avg_response_time || 0,
+                            traffic_volume: row.total_bandwidth || 0,
+                            unique_ips: row.unique_ips || 0,
+                            health_score: row.health_score || 100
+                        };
+                        statsMap.set(row.domain_id, stats);
+                    });
+                    resolve(statsMap);
                 }
             });
         });
@@ -379,8 +429,14 @@ class Storage {
         });
     }
     async cleanupOldLogs(retentionDays) {
+        // FIX BUG-015: Validate input and simplify SQL query
+        // Ensure retentionDays is a positive integer
+        const validDays = Math.max(1, Math.floor(Math.abs(retentionDays)));
+        // Calculate cutoff date in JavaScript instead of complex SQL concatenation
+        const cutoffDate = new Date();
+        cutoffDate.setDate(cutoffDate.getDate() - validDays);
         return new Promise((resolve, reject) => {
-            this.db.run('DELETE FROM logs WHERE timestamp < datetime("now", "-" || ? || " days")', [retentionDays], function (err) {
+            this.db.run('DELETE FROM logs WHERE timestamp < ?', [cutoffDate.toISOString()], function (err) {
                 if (err) {
                     reject(err);
                 }
