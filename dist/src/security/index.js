@@ -58,7 +58,7 @@ class SecurityManager {
                 connect_src: ["'self'", "wss:"]
             },
             cors: {
-                origin: false,
+                origin: ['http://localhost:3000', 'http://localhost:9000'], // Default to safe localhost origins
                 credentials: true,
                 max_age: 86400
             },

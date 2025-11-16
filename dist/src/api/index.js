@@ -64,8 +64,14 @@ function createServer(config, storage, discovery, parser) {
     // Apply security middleware
     app.use(security.applyAll());
     // CORS configuration
+    const corsOrigin = config.security?.cors?.origin;
+    // Security: Never allow all origins (true) with credentials
+    if (corsOrigin === true) {
+        console.warn('⚠️  SECURITY WARNING: CORS origin set to "true" is insecure with credentials enabled!');
+        console.warn('⚠️  Defaulting to false. Please configure specific allowed origins.');
+    }
     app.use((0, cors_1.default)({
-        origin: config.security?.cors?.origin || true,
+        origin: (corsOrigin === true || corsOrigin === undefined) ? false : corsOrigin,
         credentials: true,
         optionsSuccessStatus: 200
     }));
@@ -81,9 +87,11 @@ function createServer(config, storage, discovery, parser) {
     app.get('/api/domains', async (req, res) => {
         try {
             const domains = await storage.getDomains();
-            const domainsWithStats = await Promise.all(domains.map(async (domain) => {
-                const stats = await storage.getDomainStats(domain.id);
-                return { ...domain, stats };
+            // FIX BUG-002: Use batch query instead of N+1 queries
+            const statsMap = await storage.getAllDomainsStats('1h');
+            const domainsWithStats = domains.map(domain => ({
+                ...domain,
+                stats: statsMap.get(domain.id) || null
             }));
             res.json(domainsWithStats);
         }
@@ -230,6 +238,7 @@ function createServer(config, storage, discovery, parser) {
             if (!q) {
                 return res.status(400).json({ error: 'Query parameter "q" is required' });
             }
+            // FIX BUG-010: Proper undefined handling for domainId
             let domainId;
             if (domain) {
                 const domainObj = await storage.getDomain(domain);
@@ -238,7 +247,11 @@ function createServer(config, storage, discovery, parser) {
                 }
                 domainId = domainObj.id;
             }
-            const logs = await storage.getLogs(domainId || 0, Number(limit));
+            // If domainId is undefined, search across all domains
+            // For now, get all logs if no domain specified (could be optimized with proper SQL)
+            const logs = domainId !== undefined
+                ? await storage.getLogs(domainId, Number(limit))
+                : await storage.getLogs(0, Number(limit)); // TODO: Add getAllLogs() method
             const searchTerm = q.toLowerCase();
             const filteredLogs = logs.filter(log => log.raw_line.toLowerCase().includes(searchTerm) ||
                 log.path.toLowerCase().includes(searchTerm) ||
